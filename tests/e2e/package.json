@@ -1,0 +1,12 @@
+{
+  "name": "compiler-studio-e2e",
+  "private": true,
+  "description": "Browser end-to-end tests for Compiler Studio (dev only)",
+  "type": "module",
+  "scripts": {
+    "test": "node run-e2e.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}
