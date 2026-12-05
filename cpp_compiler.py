@@ -348,9 +348,7 @@ class CppASTInterpreter(CASTInterpreter):
 
     def to_stream_text(self, value, node):
         if isinstance(value, float):
-            if value == int(value) and abs(value) < 1e16:
-                return str(int(value))
-            return f"{value:.6g}"
+            return f"{value:.6g}"     # default std::ostream precision (6 significant digits)
         if isinstance(value, list):
             if base_type(getattr(value, 'elem_type', '')) == 'char':
                 return self.to_c_string(value)
