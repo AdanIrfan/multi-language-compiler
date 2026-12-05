@@ -12,6 +12,7 @@ Usage:
 
 import argparse
 import os
+import queue
 import sys
 import threading
 
@@ -271,14 +272,26 @@ class CompilerStudioApp:
         self.busy = True
         self.status.config(text=f"Compiling {language} source...")
 
+        results = queue.Queue(maxsize=1)
+
         def work():
+            # Runs off the Tk thread: never touch widgets here.
             try:
                 result = sandbox.run_job(language, code)
             except Exception as exc:  # pragma: no cover - GUI error reporting
                 result = {"output": f"[Compiler Studio Error] {exc}", "status": "internal_error"}
-            self.root.after(0, lambda: self.show_result(language, result))
+            results.put(result)
+
+        def poll():
+            try:
+                result = results.get_nowait()
+            except queue.Empty:
+                self.root.after(50, poll)
+                return
+            self.show_result(language, result)
 
         threading.Thread(target=work, daemon=True).start()
+        self.root.after(50, poll)
 
     def show_result(self, language, result):
         self.busy = False
