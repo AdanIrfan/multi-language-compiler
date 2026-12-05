@@ -1,228 +1,266 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#0b1020" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="description" content="Compiler Studio: compile and run C, C++ and Python, and inspect tokens, parse trees and three-address code." />
     <title>Compiler Studio</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
-    <script src="app.js" defer></script>
+    <script src="theme.js"></script>
+    <script type="module" src="app.js"></script>
   </head>
   <body>
-    <div class="app-shell">
+    <a class="skip-link" href="#editor">Skip to code editor</a>
+    <svg class="icon-sprite" aria-hidden="true" focusable="false">
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .8c0 1.8-2.5 2.2-2.5 4"/><path d="M12 17.2h.01"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
+      <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+      <symbol id="i-clear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m5 8 4 4-4 4M12 17h7"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></symbol>
+      <symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+      <symbol id="i-collapse" viewBox="0 0 24 24"><path d="M7 14l5-5 5 5"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.2 3 7.6 7 9 4-1.4 7-4.8 7-9V6z"/></symbol>
+    </svg>
+
+    <div class="app">
       <header class="topbar">
         <a class="brand" href="/" aria-label="Compiler Studio home">
-          <span class="brand-mark" aria-hidden="true">&lt;/&gt;</span>
-          <span>compiler<span class="brand-light">studio</span></span>
+          <img class="brand-logo" src="favicon.svg" alt="" width="30" height="30" />
+          <span class="brand-text">
+            <span class="brand-name">Compiler<span>Studio</span></span>
+            <span class="brand-tag">Compile · Inspect · Run</span>
+          </span>
         </a>
-        <div class="topbar-center">
-          <span class="live-dot"></span> Local compiler environment
+
+        <div class="lang-switch" role="radiogroup" aria-label="Programming language" id="lang-switch">
+          <button type="button" class="lang-option" role="radio" data-language="C" aria-checked="true">
+            <span class="lang-badge lang-c" aria-hidden="true">C</span><span>C</span>
+          </button>
+          <button type="button" class="lang-option" role="radio" data-language="C++" aria-checked="false" tabindex="-1">
+            <span class="lang-badge lang-cpp" aria-hidden="true">C++</span><span>C++</span>
+          </button>
+          <button type="button" class="lang-option" role="radio" data-language="Python" aria-checked="false" tabindex="-1">
+            <span class="lang-badge lang-python" aria-hidden="true">Py</span><span>Python</span>
+          </button>
         </div>
-        <a class="docs-link" href="#workspace"
-          >Workspace <span aria-hidden="true">↗</span></a
-        >
+
+        <div class="topbar-actions">
+          <span class="server-status" id="server-status" role="status" data-state="connecting">
+            <span class="status-dot" aria-hidden="true"></span><span class="status-label">Connecting…</span>
+          </span>
+          <button type="button" class="icon-btn" id="help-btn" aria-label="Language reference and shortcuts" title="Reference &amp; shortcuts" aria-haspopup="dialog">
+            <svg class="icon"><use href="#i-help"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="theme-btn" aria-label="Switch to light theme" title="Toggle theme">
+            <svg class="icon icon-sun"><use href="#i-sun"/></svg>
+            <svg class="icon icon-moon"><use href="#i-moon"/></svg>
+          </button>
+          <button type="button" class="btn btn-primary run-btn" id="run-btn" aria-keyshortcuts="Control+Enter">
+            <span class="spinner" aria-hidden="true"></span>
+            <svg class="icon icon-play" aria-hidden="true"><use href="#i-play"/></svg>
+            <span class="run-label">Run</span>
+            <kbd class="run-kbd" id="run-kbd">Ctrl ↵</kbd>
+          </button>
+        </div>
       </header>
 
-      <main>
-        <section class="intro">
-          <div>
-            <div class="eyebrow">
-              <span class="eyebrow-line"></span> COMPILER PLAYGROUND
+      <main class="workspace" id="workspace">
+        <section class="pane editor-pane" aria-label="Source code">
+          <div class="pane-toolbar">
+            <div class="file-tab" title="Your code is saved in this browser">
+              <span class="file-dot" aria-hidden="true"></span>
+              <span class="file-name" id="file-name">main.c</span>
+              <span class="modified-badge" id="modified-badge" hidden>edited</span>
             </div>
-            <h1>Turn code into <span>clarity.</span></h1>
-            <p>
-              Explore every stage of compilation, from tokens to three-address
-              code.
-            </p>
+            <div class="toolbar-group">
+              <label class="select-wrap">
+                <span class="sr-only">Load an example program</span>
+                <select id="example-select" aria-label="Load an example program"></select>
+              </label>
+              <span class="toolbar-divider" aria-hidden="true"></span>
+              <button type="button" class="icon-btn" id="copy-code-btn" aria-label="Copy code" title="Copy code">
+                <svg class="icon"><use href="#i-copy"/></svg>
+              </button>
+              <button type="button" class="icon-btn" id="reset-btn" aria-label="Reset to starter template" title="Reset to starter template">
+                <svg class="icon"><use href="#i-reset"/></svg>
+              </button>
+              <button type="button" class="icon-btn" id="clear-btn" aria-label="Clear editor" title="Clear editor">
+                <svg class="icon"><use href="#i-trash"/></svg>
+              </button>
+            </div>
           </div>
-          <div class="intro-note">
-            <span class="note-icon">✳</span
-            ><span
-              >Built for learning.<br /><strong
-                >Ready for experimentation.</strong
-              ></span
-            >
-          </div>
+
+          <div class="editor-host" id="editor"></div>
+
+          <section class="stdin-panel" id="stdin-panel" data-open="false">
+            <button type="button" class="stdin-toggle" id="stdin-toggle" aria-expanded="false" aria-controls="stdin-body">
+              <svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+              <span class="stdin-title">Program input</span>
+              <span class="stdin-hint">stdin for scanf · cin · input()</span>
+              <span class="stdin-count" id="stdin-count"></span>
+            </button>
+            <div class="stdin-body" id="stdin-body" hidden>
+              <textarea id="stdin-input" spellcheck="false" rows="4"
+                placeholder="Type the input your program reads, one value or line at a time…"
+                aria-label="Program input (stdin)"></textarea>
+            </div>
+          </section>
         </section>
 
-        <section
-          class="workspace"
-          id="workspace"
-          aria-label="Compiler workspace"
-        >
-          <div class="workspace-bar">
-            <div
-              class="language-tabs"
-              role="tablist"
-              aria-label="Select a language"
-            >
-              <button
-                class="language-tab active"
-                data-language="C"
-                role="tab"
-                aria-selected="true"
-              >
-                <span class="language-dot c-dot"></span>C
+        <div class="splitter" id="splitter" role="separator" tabindex="0" aria-orientation="vertical"
+          aria-label="Resize editor and output panels" aria-valuemin="25" aria-valuemax="75" aria-valuenow="52"
+          aria-controls="workspace"></div>
+
+        <section class="pane output-pane" aria-label="Output">
+          <div class="pane-toolbar output-toolbar">
+            <div class="tabs" role="tablist" aria-label="Output views" id="output-tabs">
+              <button type="button" role="tab" class="tab" id="tab-console" aria-controls="panel-console" aria-selected="true">
+                <svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg>Console
               </button>
-              <button
-                class="language-tab"
-                data-language="C++"
-                role="tab"
-                aria-selected="false"
-              >
-                <span class="language-dot cpp-dot"></span>C++
+              <button type="button" role="tab" class="tab" id="tab-problems" aria-controls="panel-problems" aria-selected="false" tabindex="-1">
+                Problems <span class="tab-badge" id="problems-badge" hidden>0</span>
               </button>
-              <button
-                class="language-tab"
-                data-language="Python"
-                role="tab"
-                aria-selected="false"
-              >
-                <span class="language-dot python-dot"></span>Python
-              </button>
+              <button type="button" role="tab" class="tab" id="tab-tokens" aria-controls="panel-tokens" aria-selected="false" tabindex="-1">Tokens</button>
+              <button type="button" role="tab" class="tab" id="tab-tree" aria-controls="panel-tree" aria-selected="false" tabindex="-1">Parse tree</button>
+              <button type="button" role="tab" class="tab" id="tab-tac" aria-controls="panel-tac" aria-selected="false" tabindex="-1">TAC</button>
+              <button type="button" role="tab" class="tab" id="tab-table" aria-controls="panel-table" aria-selected="false" tabindex="-1">Parse table</button>
+              <button type="button" role="tab" class="tab" id="tab-log" aria-controls="panel-log" aria-selected="false" tabindex="-1">Full log</button>
             </div>
-            <div class="workspace-actions">
-              <button class="text-button" id="load-example" type="button">
-                <span aria-hidden="true">↻</span> Load example
+            <div class="toolbar-group">
+              <button type="button" class="icon-btn" id="copy-output-btn" aria-label="Copy output" title="Copy output" disabled>
+                <svg class="icon"><use href="#i-copy"/></svg>
               </button>
-              <button
-                class="icon-button"
-                id="clear-code"
-                type="button"
-                aria-label="Clear editor"
-                title="Clear editor"
-              >
-                <span aria-hidden="true">⌫</span>
-              </button>
-              <button class="run-button" id="compile-button" type="button">
-                <span class="play-icon" aria-hidden="true">▶</span
-                ><span>Compile</span><kbd>Ctrl ↵</kbd>
+              <button type="button" class="icon-btn" id="clear-output-btn" aria-label="Clear output" title="Clear output" disabled>
+                <svg class="icon"><use href="#i-clear"/></svg>
               </button>
             </div>
           </div>
 
-          <div class="panels">
-            <section
-              class="panel editor-panel"
-              aria-labelledby="editor-heading"
-            >
-              <div class="panel-heading">
-                <div class="panel-title">
-                  <span class="window-dots"><i></i><i></i><i></i></span>
-                  <h2 id="editor-heading">Source code</h2>
-                  <span class="file-label" id="file-label">main.c</span>
-                </div>
-                <span class="panel-meta">EDITOR</span>
-              </div>
-              <div class="editor-wrap">
-                <div class="line-numbers" id="line-numbers" aria-hidden="true">
-                  1
-                </div>
-                <textarea
-                  id="code-editor"
-                  spellcheck="false"
-                  autocapitalize="off"
-                  autocomplete="off"
-                  aria-label="Source code editor"
-                ></textarea>
-              </div>
-              <footer class="editor-footer">
-                <span><span class="footer-dot"></span> Ready</span
-                ><span id="code-stats">1 line · 0 chars</span>
-              </footer>
-            </section>
+          <div class="run-summary" id="run-summary" hidden>
+            <span class="status-chip" id="status-chip"></span>
+            <span class="run-meta" id="run-meta"></span>
+          </div>
+          <div class="progress" id="progress" hidden><span></span></div>
 
-            <section
-              class="panel output-panel"
-              aria-labelledby="output-heading"
-            >
-              <div class="panel-heading">
-                <div class="panel-title">
-                  <span class="terminal-icon" aria-hidden="true">&gt;_</span>
-                  <h2 id="output-heading">Compilation output</h2>
+          <div class="tab-panels">
+            <div role="tabpanel" class="tab-panel" id="panel-console" aria-labelledby="tab-console" tabindex="0">
+              <div class="empty-state" id="console-empty">
+                <div class="empty-graphic" aria-hidden="true">
+                  <span class="eg-line w1"></span><span class="eg-line w2"></span><span class="eg-line w3"></span>
+                  <svg class="icon"><use href="#i-play"/></svg>
                 </div>
-                <div class="panel-meta">
-                  <span class="output-status" id="output-status">IDLE</span
-                  ><button
-                    class="copy-button"
-                    id="copy-output"
-                    type="button"
-                    aria-label="Copy output"
-                    title="Copy output"
-                  >
-                    Copy
-                  </button>
-                </div>
+                <h2>Ready to run</h2>
+                <p>Press <kbd>Ctrl</kbd> <kbd>Enter</kbd> or the <strong>Run</strong> button. Program output appears here; the
+                  compiler stages (tokens, parse tree, three-address code and parse table) are in the other tabs.</p>
+                <button type="button" class="btn btn-ghost" id="empty-run-btn">
+                  <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>Run program
+                </button>
               </div>
-              <div
-                class="output-content"
-                id="output-content"
-                role="log"
-                aria-live="polite"
-              >
-                <div class="empty-state">
-                  <div class="empty-icon" aria-hidden="true">
-                    <span>_</span><span>&gt;</span>
-                  </div>
-                  <h3>Ready when you are</h3>
-                  <p>
-                    Compile your source to see tokens, syntax tree, TAC, and
-                    more.
-                  </p>
-                  <button
-                    class="empty-compile"
-                    id="empty-compile"
-                    type="button"
-                  >
-                    <span aria-hidden="true">▶</span> Run compiler
-                  </button>
-                </div>
-              </div>
-              <footer class="output-footer">
-                <span id="output-message">Compiler stages will appear here</span
-                ><span class="output-language" id="output-language">C</span>
-              </footer>
-            </section>
+              <div class="console" id="console-output" role="log" aria-live="polite" aria-label="Program output" hidden></div>
+            </div>
+            <div role="tabpanel" class="tab-panel" id="panel-problems" aria-labelledby="tab-problems" tabindex="0" hidden></div>
+            <div role="tabpanel" class="tab-panel" id="panel-tokens" aria-labelledby="tab-tokens" tabindex="0" hidden></div>
+            <div role="tabpanel" class="tab-panel" id="panel-tree" aria-labelledby="tab-tree" tabindex="0" hidden></div>
+            <div role="tabpanel" class="tab-panel" id="panel-tac" aria-labelledby="tab-tac" tabindex="0" hidden></div>
+            <div role="tabpanel" class="tab-panel" id="panel-table" aria-labelledby="tab-table" tabindex="0" hidden></div>
+            <div role="tabpanel" class="tab-panel" id="panel-log" aria-labelledby="tab-log" tabindex="0" hidden></div>
           </div>
         </section>
-
-        <div class="feature-row" aria-label="Compiler features">
-          <div>
-            <span class="feature-number">01</span
-            ><span
-              ><strong>Lexical analysis</strong
-              ><small>Tokenize source code</small></span
-            >
-          </div>
-          <div>
-            <span class="feature-number">02</span
-            ><span
-              ><strong>Syntax analysis</strong
-              ><small>Build the parse tree</small></span
-            >
-          </div>
-          <div>
-            <span class="feature-number">03</span
-            ><span
-              ><strong>Intermediate code</strong
-              ><small>Inspect TAC output</small></span
-            >
-          </div>
-          <div class="supported">
-            <span class="supported-icon">✓</span
-            ><span
-              ><strong>3 languages supported</strong
-              ><small>C · C++ · Python</small></span
-            >
-          </div>
-        </div>
       </main>
-      <footer class="site-footer">
-        <span
-          >COMPILER STUDIO <span class="footer-separator">/</span> EDUCATIONAL
-          TOOLKIT</span
-        ><span>Runs locally on your machine</span>
+
+      <footer class="statusbar">
+        <div class="statusbar-group">
+          <span id="status-language">C</span>
+          <span id="status-cursor">Ln 1, Col 1</span>
+          <span id="status-size">0 lines</span>
+        </div>
+        <div class="statusbar-group">
+          <span class="status-limits" id="status-limits" title="Each run executes in an isolated, resource-limited process">
+            <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Sandboxed run</span>
+          </span>
+          <span class="status-saved" id="status-saved">Saved locally</span>
+        </div>
       </footer>
     </div>
+
+    <dialog class="dialog" id="help-dialog" aria-labelledby="help-title">
+      <div class="dialog-header">
+        <h2 id="help-title">Reference &amp; shortcuts</h2>
+        <button type="button" class="icon-btn" id="help-close" aria-label="Close">
+          <svg class="icon"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <div class="dialog-body">
+        <section>
+          <h3>How it works</h3>
+          <p>Compiler Studio runs your code through an educational compiler: <strong>lexer → parser → semantic checks →
+            parse tree → three-address code → parse table</strong>. C and C++ programs are then executed by an AST
+            interpreter; Python programs run on CPython. Every run happens in a separate process with time, memory and
+            output limits.</p>
+          <p class="limits" id="help-limits"></p>
+        </section>
+        <section>
+          <h3>Supported language features</h3>
+          <div class="feature-grid">
+            <div>
+              <h4><span class="lang-badge lang-c">C</span> C subset</h4>
+              <ul>
+                <li><code>int char float double long short unsigned bool</code></li>
+                <li>1-D arrays, string literals, <code>char</code> arrays</li>
+                <li><code>if/else</code>, <code>switch</code>, <code>while</code>, <code>do…while</code>, <code>for</code></li>
+                <li>functions, recursion, global variables</li>
+                <li>all arithmetic, logical, bitwise, ternary &amp; compound operators</li>
+                <li><code>printf scanf puts putchar getchar</code>, <code>sqrt pow abs strlen exit</code></li>
+              </ul>
+              <p class="muted">Not supported: pointers (other than <code>&amp;x</code> in scanf), structs, multi-dimensional arrays, malloc.</p>
+            </div>
+            <div>
+              <h4><span class="lang-badge lang-cpp">C++</span> C++ subset</h4>
+              <ul>
+                <li>everything in the C subset</li>
+                <li><code>cout</code>, <code>cin</code>, <code>getline</code>, <code>endl</code>, <code>std::</code> names</li>
+                <li><code>string</code>, <code>bool</code>, <code>auto</code></li>
+                <li><code>class</code>, <code>namespace</code> and <code>template</code> are parsed and shown in the tree</li>
+              </ul>
+              <p class="muted">Not supported: creating objects, STL containers, <code>new</code>/<code>delete</code>, references.</p>
+            </div>
+            <div>
+              <h4><span class="lang-badge lang-python">Py</span> Python 3</h4>
+              <ul>
+                <li>full CPython semantics and standard library</li>
+                <li><code>input()</code> reads from the Program input panel</li>
+                <li>syntax errors are reported with line numbers</li>
+              </ul>
+              <p class="muted">The parse tree/TAC views cover a teaching subset; execution is real Python.
+                Processes cannot spawn subprocesses or write files.</p>
+            </div>
+          </div>
+        </section>
+        <section>
+          <h3>Keyboard shortcuts</h3>
+          <dl class="shortcuts">
+            <div><dt><kbd class="mod-key">Ctrl</kbd> <kbd>Enter</kbd></dt><dd>Run program</dd></div>
+            <div><dt><kbd class="mod-key">Ctrl</kbd> <kbd>/</kbd></dt><dd>Toggle line comment</dd></div>
+            <div><dt><kbd>Tab</kbd> / <kbd>Shift</kbd> <kbd>Tab</kbd></dt><dd>Indent / outdent</dd></div>
+            <div><dt><kbd>Esc</kbd></dt><dd>Leave the editor (then Tab moves focus)</dd></div>
+            <div><dt><kbd class="mod-key">Ctrl</kbd> <kbd>S</kbd></dt><dd>Save (code is also saved automatically)</dd></div>
+          </dl>
+        </section>
+      </div>
+    </dialog>
+
+    <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="false"></div>
   </body>
 </html>
