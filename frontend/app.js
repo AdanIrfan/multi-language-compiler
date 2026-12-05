@@ -398,7 +398,7 @@ function renderResult(result, language) {
   if (result.exit_code !== null && result.exit_code !== undefined) parts.push(`<span>Exit code <b>${result.exit_code}</b></span>`);
   if (result.time_ms) {
     if (result.time_ms.compile !== null) parts.push(`<span>Compile <b>${fmtMs(result.time_ms.compile)}</b></span>`);
-    if (result.time_ms.execute !== null) parts.push(`<span>Run <b>${fmtMs(result.time_ms.execute)}</b></span>`);
+    if (result.time_ms.execute !== null && result.status !== "compile_error") parts.push(`<span>Run <b>${fmtMs(result.time_ms.execute)}</b></span>`);
     parts.push(`<span>Total <b>${fmtMs(result.time_ms.total)}</b></span>`);
   }
   showChip(meta, parts.join(""));
