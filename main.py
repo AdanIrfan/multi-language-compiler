@@ -3,17 +3,24 @@
 Multi-Language Compiler
 Supports: C, C++, Python
 Outputs: Tokens, Parse Tree, TAC, Parse Table, Result
+
+Usage:
+  python main.py              browser IDE at http://127.0.0.1:8000
+  python main.py --cli        interactive terminal
+  python main.py --gui        Tkinter desktop app
 """
 
 import argparse
-import io
 import os
 import sys
-import tkinter as tk
-import webbrowser
-from contextlib import redirect_stdout
-from tkinter import ttk, messagebox
-from tkinter.scrolledtext import ScrolledText
+import threading
+
+try:  # Tkinter is optional: only the --gui mode needs it
+    import tkinter as tk
+    from tkinter import ttk, messagebox
+    from tkinter.scrolledtext import ScrolledText
+except ImportError:  # pragma: no cover - depends on the Python build
+    tk = None
 
 # Add both project root AND src/ folder to path
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -21,9 +28,7 @@ SRC_DIR = os.path.join(BASE_DIR, 'src')
 sys.path.insert(0, BASE_DIR)
 sys.path.insert(0, SRC_DIR)
 
-from c_compiler import CCompiler
-from cpp_compiler import CppCompiler
-from python_compiler import PythonCompiler
+import sandbox  # noqa: E402
 
 BANNER = """
 +--------------------------------------------------------------+
@@ -84,11 +89,7 @@ def choose_language():
         print("Invalid choice. Try again.")
 
 
-def get_code(language):
-    print(f"\n{'=' * 60}")
-    print(f"  {language} Compiler — Enter your code")
-    print(f"  (Type 'END' on a new line when done)")
-    print(f"{'=' * 60}")
+def read_until_end():
     lines = []
     while True:
         try:
@@ -101,15 +102,26 @@ def get_code(language):
     return "\n".join(lines)
 
 
-def run_compiler(language, code):
-    compilers = {
-        "C": CCompiler,
-        "C++": CppCompiler,
-        "Python": PythonCompiler,
-    }
-    compiler_cls = compilers[language]
-    compiler = compiler_cls(code)
-    compiler.compile()
+def get_code(language):
+    print(f"\n{'=' * 60}")
+    print(f"  {language} Compiler — Enter your code")
+    print("  (Type 'END' on a new line when done)")
+    print(f"{'=' * 60}")
+    return read_until_end()
+
+
+def get_program_input():
+    print("\nProgram input for scanf/cin/input() — type 'END' when done (just END for none):")
+    return read_until_end()
+
+
+def run_compiler(language, code, stdin=""):
+    """Compile and run in the isolated worker, then print the full log."""
+    result = sandbox.run_job(language, code, stdin)
+    print(result["output"])
+    if result["status"] != "success":
+        print(f"[Status: {result['status']}]")
+    return result
 
 
 class CompilerStudioApp:
@@ -248,42 +260,38 @@ class CompilerStudioApp:
         self.status.config(text=f"Loaded {language} example")
 
     def compile_current(self):
+        if getattr(self, "busy", False):
+            return
         language = self.language_var.get()
         code = self.editor.get("1.0", tk.END).strip()
         if not code:
             messagebox.showwarning("Empty Input", "Please add some code before compiling.")
             return
 
-        compilers = {
-            "C": CCompiler,
-            "C++": CppCompiler,
-            "Python": PythonCompiler,
-        }
-
+        self.busy = True
         self.status.config(text=f"Compiling {language} source...")
-        self.root.update_idletasks()
 
-        try:
-            buffer = io.StringIO()
-            with redirect_stdout(buffer):
-                compiler = compilers[language](code)
-                compiler.compile()
-            output_text = buffer.getvalue().strip()
-            if not output_text:
-                output_text = "[Compiler Studio] No output was produced."
+        def work():
+            try:
+                result = sandbox.run_job(language, code)
+            except Exception as exc:  # pragma: no cover - GUI error reporting
+                result = {"output": f"[Compiler Studio Error] {exc}", "status": "internal_error"}
+            self.root.after(0, lambda: self.show_result(language, result))
 
-            self.output.configure(state="normal")
-            self.output.delete("1.0", tk.END)
-            self.output.insert("1.0", output_text)
-            self.output.configure(state="disabled")
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_result(self, language, result):
+        self.busy = False
+        output_text = result.get("output", "").strip() or "[Compiler Studio] No output was produced."
+        self.output.configure(state="normal")
+        self.output.delete("1.0", tk.END)
+        self.output.insert("1.0", output_text)
+        self.output.configure(state="disabled")
+        status = result.get("status")
+        if status == "success":
             self.status.config(text=f"{language} compilation completed successfully")
-        except Exception as exc:  # pragma: no cover - GUI error reporting
-            self.output.configure(state="normal")
-            self.output.delete("1.0", tk.END)
-            self.output.insert("1.0", f"[Compiler Studio Error] {exc}\n")
-            self.output.configure(state="disabled")
-            self.status.config(text="Compilation failed")
-            messagebox.showerror("Compilation Error", str(exc))
+        else:
+            self.status.config(text=f"{language}: {str(status).replace('_', ' ')}")
 
 
 def run_cli():
@@ -293,7 +301,7 @@ def run_cli():
         if not code.strip():
             print("No code entered. Returning to menu.")
             continue
-        run_compiler(language, code)
+        run_compiler(language, code, get_program_input())
         print("\n" + "=" * 60)
         again = input("Compile another? (y/n): ").strip().lower()
         if again != "y":
@@ -306,6 +314,7 @@ def main():
     parser.add_argument("--cli", action="store_true", help="Run classic terminal interface")
     parser.add_argument("--gui", action="store_true", help="Run the desktop interface")
     parser.add_argument("--port", type=int, default=8000, help="Port for the browser interface (default: 8000)")
+    parser.add_argument("--no-browser", action="store_true", help="Do not open a browser window automatically")
     args = parser.parse_args()
 
     if args.cli:
@@ -315,9 +324,13 @@ def main():
     if not args.gui:
         from web_server import run_web_server
 
-        run_web_server(args.port)
+        run_web_server(args.port, open_browser=not args.no_browser)
         return
 
+    if tk is None:
+        print("Tkinter is not available in this Python installation.")
+        print("Use: python main.py   (browser)   or   python main.py --cli")
+        sys.exit(1)
     try:
         root = tk.Tk()
         CompilerStudioApp(root)

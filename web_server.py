@@ -4,9 +4,7 @@ import json
 import os
 import sys
 import webbrowser
-from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import StringIO
 from urllib.parse import urlparse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -21,14 +19,27 @@ ALLOWED_FRONTEND_ORIGINS = {
 
 sys.path.insert(0, BASE_DIR)
 
-from c_compiler import CCompiler
-from cpp_compiler import CppCompiler
-from python_compiler import PythonCompiler
+from c_compiler import CCompiler  # noqa: E402
+from cpp_compiler import CppCompiler  # noqa: E402
+from python_compiler import PythonCompiler  # noqa: E402
+import sandbox  # noqa: E402
 
 COMPILERS = {
     "C": CCompiler,
     "C++": CppCompiler,
     "Python": PythonCompiler,
+}
+MAX_STDIN_CHARS = 100_000
+
+FRONTEND_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/editor.js": ("editor.js", "text/javascript; charset=utf-8"),
+    "/examples.js": ("examples.js", "text/javascript; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/favicon.ico": ("favicon.svg", "image/svg+xml"),
 }
 
 
@@ -40,13 +51,20 @@ class CompilerStudioHandler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._send_json(200, {"status": "ok", "service": "Compiler Studio"})
             return
+        if path == "/api/languages":
+            self._send_json(200, {
+                "languages": [{"id": key, **meta} for key, meta in sandbox.LANGUAGES.items()],
+                "limits": {
+                    "wall_seconds": sandbox.WALL_TIMEOUT_SECONDS,
+                    "cpu_seconds": sandbox.CPU_LIMIT_SECONDS,
+                    "memory_mb": sandbox.MEMORY_LIMIT_MB,
+                    "max_request_bytes": MAX_REQUEST_BYTES,
+                    "max_stdin_chars": MAX_STDIN_CHARS,
+                },
+            })
+            return
 
-        files = {
-            "/": ("index.html", "text/html; charset=utf-8"),
-            "/styles.css": ("styles.css", "text/css; charset=utf-8"),
-            "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-        }
-        asset = files.get(path)
+        asset = FRONTEND_FILES.get(path)
         if asset is None:
             self.send_error(404, "Not found")
             return
@@ -64,7 +82,8 @@ class CompilerStudioHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:8000 http://localhost:8000; img-src 'self' data:")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:8000 http://localhost:8000; img-src 'self' data:; frame-ancestors 'none'")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(content)
 
@@ -97,6 +116,15 @@ class CompilerStudioHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "Invalid Content-Length"})
             return
         if content_length <= 0 or content_length > MAX_REQUEST_BYTES:
+            # Drain a bounded amount so the client can read the 413 instead of
+            # seeing a reset connection, then close the connection.
+            remaining = min(max(content_length, 0), 8 * MAX_REQUEST_BYTES)
+            while remaining > 0:
+                chunk = self.rfile.read(min(65536, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+            self.close_connection = True
             self._send_json(413, {"error": "Request must be between 1 byte and 1 MB"})
             return
 
@@ -112,22 +140,33 @@ class CompilerStudioHandler(BaseHTTPRequestHandler):
 
         language = request.get("language")
         code = request.get("code")
+        stdin = request.get("stdin", "")
         if language not in COMPILERS:
             self._send_json(400, {"error": "Choose C, C++, or Python"})
             return
         if not isinstance(code, str) or not code.strip():
             self._send_json(400, {"error": "Enter source code before compiling"})
             return
-
-        output = StringIO()
-        try:
-            with redirect_stdout(output):
-                COMPILERS[language](code).compile()
-        except Exception as exc:
-            self._send_json(422, {"error": str(exc), "output": output.getvalue()})
+        if stdin is None:
+            stdin = ""
+        if not isinstance(stdin, str):
+            self._send_json(400, {"error": "Program input (stdin) must be text"})
+            return
+        if len(stdin) > MAX_STDIN_CHARS:
+            self._send_json(413, {"error": f"Program input is limited to {MAX_STDIN_CHARS:,} characters"})
             return
 
-        self._send_json(200, {"output": output.getvalue()})
+        try:
+            result = sandbox.run_job(language, code, stdin)
+        except sandbox.SandboxBusy as exc:
+            self._send_json(503, {"error": str(exc), "status": "busy"})
+            return
+        except Exception as exc:  # never leak a stack trace to the client
+            self.log_message("compile job failed: %r", exc)
+            self._send_json(500, {"error": "Internal compiler error", "status": "internal_error"})
+            return
+
+        self._send_json(500 if result["status"] == "internal_error" else 200, result)
 
     def _send_json(self, status, payload):
         content = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -150,14 +189,23 @@ class CompilerStudioHandler(BaseHTTPRequestHandler):
         print(f"[Compiler Studio] {self.address_string()} - {format_string % args}")
 
 
-def run_web_server(port=8000):
-    if not 1 <= port <= 65535:
+def make_server(port=8000):
+    if not 0 <= port <= 65535:
         raise ValueError("Port must be between 1 and 65535")
     server = ThreadingHTTPServer(("127.0.0.1", port), CompilerStudioHandler)
+    server.daemon_threads = True
+    return server
+
+
+def run_web_server(port=8000, open_browser=True):
+    if not 1 <= port <= 65535:
+        raise ValueError("Port must be between 1 and 65535")
+    server = make_server(port)
     url = f"http://127.0.0.1:{port}"
     print(f"Compiler Studio is running at {url}")
     print("Press Ctrl+C to stop the server.")
-    webbrowser.open(url)
+    if open_browser:
+        webbrowser.open(url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
