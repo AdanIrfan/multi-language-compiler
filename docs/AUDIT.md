@@ -79,7 +79,7 @@ Run with a black-box probe (13 scenarios per language) against `python3 main.py 
 19. No syntax highlighting, auto-indent or theme switch, and the output is a single plain log.
 20. The error help text is Windows-only (`py main.py`, PowerShell).
 21. `/favicon.ico` returns 404, which shows up as a console error.
-22. The sample `.txt` files end with the CLI terminator `END`, which is not valid source.
+22. The sample `.txt` files end with `END`. On review this is intentional (it is the CLI input terminator for pasting), so they were kept; the tests strip it.
 
 ## 6. Missing or incomplete functionality
 
@@ -92,3 +92,7 @@ Run with a black-box probe (13 scenarios per language) against `python3 main.py 
 ## 7. Testing infrastructure
 
 None existed. Python's stdlib `unittest` and the locally installed Playwright Chromium (`~/.cache/ms-playwright`) are available, so tests can be added without new project dependencies.
+
+## 8. Resolution
+
+All the issues above were addressed on branch `feature/audit-fixes-redesign`, except where the README lists a remaining limitation. See README.md for the new architecture, the security model and how to run the tests.
