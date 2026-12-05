@@ -3,8 +3,16 @@ Python Compiler Module
 Handles: indentation-based blocks, if/elif/else, while, for-in, def, print, return
 """
 
-import re
-from shared import Token, TT, ASTNode, TACGenerator, print_tokens, print_tree, print_parse_table
+import builtins
+import io
+import linecache
+import sys
+import traceback
+
+from shared import (
+    Token, TT, ASTNode, TACGenerator, BaseCompiler, Diagnostic, Execution,
+    MAX_PROGRAM_OUTPUT, print_tokens, print_tree, print_parse_table,  # noqa: F401
+)
 
 # ─────────────────────────────────────────────
 # Python Keywords
@@ -26,6 +34,7 @@ class PythonLexer:
         self.source = source
         self.tokens = []
         self.line   = 1
+        self.diagnostics = []
 
     def tokenize(self):
         lines = self.source.split('\n')
@@ -74,6 +83,13 @@ class PythonLexer:
             if ch == '#':
                 break  # rest of line is comment
 
+            # String prefixes: f"...", r'...', b"...", rb"..."
+            if ch.isalpha() and line[pos:pos + 3].lower() in ('rb"', "rb'", 'br"', "br'", 'fr"', "fr'", 'rf"', "rf'") \
+                    or (ch.lower() in 'frbu' and pos + 1 < len(line) and line[pos + 1] in ('"', "'")):
+                while line[pos] not in ('"', "'"):
+                    pos += 1
+                ch = line[pos]
+
             # String literal (single or double, single-char quote)
             if ch in ('"', "'"):
                 quote = ch
@@ -112,9 +128,9 @@ class PythonLexer:
             two = line[pos:pos+2]
             two_map = {
                 '==': TT.EQ, '!=': TT.NEQ, '<=': TT.LTE, '>=': TT.GTE,
-                '**': TT.STAR,  # power operator (reusing STAR for display)
-                '//': TT.SLASH, # floor div
-                '+=': TT.PLUS_EQ, '-=': TT.MINUS_EQ,
+                '**': TT.POW, '//': TT.FLOORDIV,
+                '+=': TT.PLUS_EQ, '-=': TT.MINUS_EQ, '*=': TT.STAR_EQ,
+                '/=': TT.SLASH_EQ, '%=': TT.PERCENT_EQ,
                 '->': TT.ARROW,
             }
             if two in two_map:
@@ -134,6 +150,7 @@ class PythonLexer:
                 self.tokens.append(Token(one_map[ch], ch, lineno))
                 pos += 1; continue
 
+            self.diagnostics.append(Diagnostic("lexer", f"Unexpected character '{ch}'", lineno, "warning"))
             pos += 1  # skip unknown
 
 
@@ -288,8 +305,14 @@ class PythonParser:
         node = ASTNode("PrintStmt")
         self.consume(TT.LPAREN)
         while not self.match(TT.RPAREN) and not self.match(TT.EOF) and not self.match(TT.NEWLINE):
-            node.children.append(self.parse_expr())
+            start = self.pos
+            arg = self.parse_expr()
+            if self.match(TT.ASSIGN):
+                self.consume()
+                arg = ASTNode("KeywordArg", value=arg.value, children=[self.parse_expr()])
+            node.children.append(arg)
             if self.match(TT.COMMA): self.consume()
+            if self.pos == start: self.consume()
         if self.match(TT.RPAREN): self.consume()
         if self.match(TT.NEWLINE): self.consume()
         return node
@@ -303,7 +326,7 @@ class PythonParser:
             node.children = [left, right]
             if self.match(TT.NEWLINE): self.consume()
             return node
-        if self.match(TT.PLUS_EQ) or self.match(TT.MINUS_EQ):
+        if self.current().type in (TT.PLUS_EQ, TT.MINUS_EQ, TT.STAR_EQ, TT.SLASH_EQ, TT.PERCENT_EQ):
             op = self.consume()
             right = self.parse_expr()
             node = ASTNode("AugAssign", value=op.value)
@@ -357,7 +380,7 @@ class PythonParser:
 
     def parse_multiplicative(self):
         left = self.parse_unary()
-        while self.current().type in (TT.STAR, TT.SLASH, TT.PERCENT):
+        while self.current().type in (TT.STAR, TT.SLASH, TT.PERCENT, TT.FLOORDIV):
             op = self.consume()
             right = self.parse_unary()
             left = ASTNode("BinOp", value=op.value, children=[left, right])
@@ -367,7 +390,49 @@ class PythonParser:
         if self.current().type in (TT.MINUS, TT.NOT):
             op = self.consume()
             return ASTNode("UnaryOp", value=op.value, children=[self.parse_unary()])
-        return self.parse_primary()
+        return self.parse_power()
+
+    def parse_power(self):
+        base = self.parse_postfix()
+        if self.match(TT.POW):
+            self.consume()
+            return ASTNode("BinOp", value="**", children=[base, self.parse_unary()])
+        return base
+
+    def parse_postfix(self):
+        node = self.parse_primary()
+        while True:
+            if self.match(TT.LBRACKET):
+                self.consume()
+                index = self.parse_expr() if not self.match(TT.COLON) else ASTNode("Slice")
+                while self.match(TT.COLON):
+                    self.consume()
+                    if not self.match(TT.RBRACKET) and not self.match(TT.COLON):
+                        index = ASTNode("Slice", children=[index, self.parse_expr()])
+                if self.match(TT.RBRACKET): self.consume()
+                node = ASTNode("Subscript", children=[node, index])
+            elif self.match(TT.DOT) and self.peek().type in (TT.IDENT, TT.KEYWORD):
+                self.consume()
+                attr = self.consume()
+                node = ASTNode("Attribute", value=attr.value, children=[node])
+                if self.match(TT.LPAREN):
+                    node = self.parse_call_args(ASTNode("MethodCall", value=attr.value, children=node.children))
+            else:
+                return node
+
+    def parse_call_args(self, node):
+        self.consume()  # (
+        while not self.match(TT.RPAREN) and not self.match(TT.EOF) and not self.match(TT.NEWLINE):
+            start = self.pos
+            arg = self.parse_expr()
+            if self.match(TT.ASSIGN):      # keyword argument
+                self.consume()
+                arg = ASTNode("KeywordArg", value=arg.value, children=[self.parse_expr()])
+            node.children.append(arg)
+            if self.match(TT.COMMA): self.consume()
+            if self.pos == start: self.consume()
+        if self.match(TT.RPAREN): self.consume()
+        return node
 
     def parse_primary(self):
         tok = self.current()
@@ -383,13 +448,7 @@ class PythonParser:
         if tok.type in (TT.IDENT, TT.KEYWORD):
             name = self.consume()
             if self.match(TT.LPAREN):
-                self.consume()
-                node = ASTNode("FuncCall", value=name.value)
-                while not self.match(TT.RPAREN) and not self.match(TT.EOF) and not self.match(TT.NEWLINE):
-                    node.children.append(self.parse_expr())
-                    if self.match(TT.COMMA): self.consume()
-                if self.match(TT.RPAREN): self.consume()
-                return node
+                return self.parse_call_args(ASTNode("FuncCall", value=name.value))
             return ASTNode("Identifier", value=name.value)
         if tok.type == TT.LPAREN:
             self.consume()
@@ -399,9 +458,11 @@ class PythonParser:
         if tok.type == TT.LBRACKET:
             self.consume()
             node = ASTNode("ListLiteral")
-            while not self.match(TT.RBRACKET) and not self.match(TT.EOF):
+            while not self.match(TT.RBRACKET) and not self.match(TT.EOF) and not self.match(TT.NEWLINE):
+                start = self.pos
                 node.children.append(self.parse_expr())
                 if self.match(TT.COMMA): self.consume()
+                if self.pos == start: self.consume()
             if self.match(TT.RBRACKET): self.consume()
             return node
         self.consume()
@@ -525,6 +586,24 @@ class PythonTACGen(TACGenerator):
             tmp = self.new_temp()
             self.emit(f"{tmp} = CALL {node.value}({', '.join(args)})")
             return tmp
+        if t == "KeywordArg":
+            return f"{node.value}={self.gen_expr(node.children[0])}"
+        if t == "Subscript":
+            base = self.gen_expr(node.children[0])
+            idx = self.gen_expr(node.children[1])
+            tmp = self.new_temp()
+            self.emit(f"{tmp} = {base}[{idx}]")
+            return tmp
+        if t == "Slice":
+            return ":".join(self.gen_expr(c) for c in node.children) if node.children else ":"
+        if t == "Attribute":
+            return f"{self.gen_expr(node.children[0])}.{node.value}"
+        if t == "MethodCall":
+            obj = self.gen_expr(node.children[0])
+            args = [self.gen_expr(c) for c in node.children[1:]]
+            tmp = self.new_temp()
+            self.emit(f"{tmp} = CALL {obj}.{node.value}({', '.join(args)})")
+            return tmp
         return "?"
 
 
@@ -552,58 +631,127 @@ def get_python_parse_table():
 
 
 # ─────────────────────────────────────────────
-# Python output simulation (safe exec)
+# Python execution (real CPython semantics)
+# The web server runs this inside an isolated, resource-limited worker
+# process (see sandbox.py); it is never executed in the server itself.
 # ─────────────────────────────────────────────
-def simulate_python(code):
-    import io, contextlib
-    output = io.StringIO()
+SOURCE_NAME = "<main.py>"   # virtual name: never resolves to a file on disk
+
+
+class LimitedOutput(io.StringIO):
+    """stdout replacement that stops a program printing without end."""
+
+    def __init__(self, limit=MAX_PROGRAM_OUTPUT):
+        super().__init__()
+        self.limit = limit
+        self.size = 0
+
+    def write(self, text):
+        self.size += len(text)
+        if self.size > self.limit:
+            super().write(text[:max(0, self.limit - (self.size - len(text)))])
+            raise OutputLimitExceeded(f"Output limit exceeded (more than {self.limit:,} characters)")
+        return super().write(text)
+
+
+class OutputLimitExceeded(Exception):
+    pass
+
+
+def check_python_syntax(code):
+    """Return a list of Diagnostics from CPython's own compiler."""
     try:
-        with contextlib.redirect_stdout(output):
-            exec(compile(code, '<string>', 'exec'), {})
-        result = output.getvalue()
-        if not result.strip():
-            result = "[Python simulation] Code ran with no output."
-    except Exception as e:
-        result = f"[Python Runtime Error] {e}"
-    return result
+        compile(code, SOURCE_NAME, "exec")
+        return []
+    except SyntaxError as e:
+        kind = type(e).__name__          # SyntaxError / IndentationError / TabError
+        text = (e.text or "").rstrip("\n")
+        msg = f"{kind}: {e.msg}"
+        if text.strip():
+            msg += f"\n    {text.strip()}"
+        return [Diagnostic("syntax", msg, e.lineno)]
+    except ValueError as e:              # e.g. source contains null bytes
+        return [Diagnostic("syntax", str(e), None)]
+
+
+def format_user_traceback(exc):
+    """Traceback limited to frames from the user's program."""
+    tb = exc.__traceback__
+    while tb is not None and tb.tb_frame.f_code.co_filename != SOURCE_NAME:
+        tb = tb.tb_next
+    lines = traceback.format_exception(type(exc), exc, tb)
+    return "".join(lines).rstrip("\n")
+
+
+def execute_python(code, stdin=""):
+    """Run code with captured stdin/stdout/stderr. Returns an Execution."""
+    out = LimitedOutput()
+    err = LimitedOutput()
+    saved = sys.stdin, sys.stdout, sys.stderr
+    old_limit = sys.getrecursionlimit()
+    sys.stdin, sys.stdout, sys.stderr = io.StringIO(stdin or ""), out, err
+    status, exit_code = "success", 0
+    linecache.cache[SOURCE_NAME] = (len(code), None, code.splitlines(True), SOURCE_NAME)
+    try:
+        code_obj = compile(code, SOURCE_NAME, "exec")
+        exec(code_obj, {"__name__": "__main__", "__builtins__": builtins})
+    except SystemExit as e:
+        if e.code is None or isinstance(e.code, int):
+            exit_code = e.code or 0
+        else:
+            err.write(str(e.code) + "\n")
+            exit_code = 1
+        status = "success" if exit_code == 0 else "runtime_error"
+    except OutputLimitExceeded as e:
+        status, exit_code = "limit_exceeded", None
+        saved[2].flush()
+        err = io.StringIO(err.getvalue() + str(e))
+    except MemoryError:
+        status, exit_code = "limit_exceeded", None
+        err = io.StringIO(err.getvalue() + "MemoryError: memory limit exceeded")
+    except RecursionError as e:
+        status, exit_code = "runtime_error", 1
+        err = io.StringIO(err.getvalue() + format_user_traceback(e))
+    except BaseException as e:  # noqa: BLE001 - report any user exception
+        status, exit_code = "runtime_error", 1
+        err = io.StringIO(err.getvalue() + format_user_traceback(e))
+    finally:
+        sys.stdin, sys.stdout, sys.stderr = saved
+        sys.setrecursionlimit(old_limit)
+        linecache.cache.pop(SOURCE_NAME, None)
+    return Execution(status, out.getvalue(), err.getvalue().rstrip("\n"), exit_code)
+
+
+def simulate_python(code, stdin=""):
+    """Legacy helper: returns program output (or the error) as text."""
+    result = execute_python(code, stdin)
+    text = result.stdout + (("\n" if result.stdout and not result.stdout.endswith("\n") else "") + result.stderr
+                            if result.stderr else "")
+    return text if text.strip() else "[Python simulation] Code ran with no output."
 
 
 # ─────────────────────────────────────────────
 # Main Python Compiler class
 # ─────────────────────────────────────────────
-class PythonCompiler:
-    def __init__(self, code):
-        self.code = code
+class PythonCompiler(BaseCompiler):
+    LANGUAGE = "Python"
+    RULE = "─"
 
-    def compile(self):
-        print("\n" + "="*60)
-        print("  PYTHON COMPILER — COMPILATION STARTED")
-        print("="*60)
-
-        print("\n[1/5] LEXICAL ANALYSIS (Scanner)")
-        lexer  = PythonLexer(self.code)
+    def lex(self):
+        lexer = PythonLexer(self.code)
         tokens = lexer.tokenize()
-        print_tokens(tokens)
+        return tokens, lexer.diagnostics
 
-        print("\n[2/5] SYNTAX ANALYSIS (Parser)")
-        parser = PythonParser(tokens)
-        tree   = parser.parse()
+    def parse(self, tokens):
+        tree = PythonParser(tokens).parse()
+        # The educational parser is lenient; CPython decides what is valid.
+        return tree, check_python_syntax(self.code)
 
-        print("\n[3/5] PARSE TREE")
-        print("\n" + "─"*45)
-        print_tree(tree)
-        print("─"*45)
+    def make_tac(self):
+        return PythonTACGen()
 
-        print("\n[4/5] THREE-ADDRESS CODE (TAC)")
-        tac = PythonTACGen()
-        tac.gen(tree)
-        tac.print_tac()
+    def parse_table(self):
+        return get_python_parse_table()
 
-        print("\n[5/5] PARSE TABLE (LL(1))")
-        print_parse_table(get_python_parse_table(), title="Python Grammar Parse Table")
-
-        print("\n[OUTPUT / RESULT]")
-        print("─"*45)
-        print(simulate_python(self.code))
-        print("─"*45)
-        print("\n✅ Python compilation complete.")
+    def execute(self, tree):
+        return execute_python(self.code, self.stdin)
